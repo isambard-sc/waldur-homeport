@@ -14,18 +14,20 @@ import {
 import { BaseButton } from 'waldur-ui';
 
 import { formatDate } from '@/core/dateUtils';
-import { DateGroup, NumberGroup, StringGroup, SubmitButton } from '@/form';
+import { DateGroup, NumberGroup, SubmitButton } from '@/form';
 import { translate } from '@/i18n';
 import { CloseDialogButton } from '@/modal/CloseDialogButton';
 import { ModalDialog } from '@/modal/ModalDialog';
 import { useManagedMutation } from '@/modal/useManagedMutation';
 import {
+  PercentagePatternFields,
+  readPattern,
+} from '@/openportal/spend-profile/PercentagePatternFields';
+import {
   awardTerms,
   dayBefore,
   isSiteSupportStale,
-  parsePercentages,
   patternError,
-  percentagePattern,
   periodsFromPercentages,
   runningTotals,
   spendPeriods,
@@ -55,20 +57,6 @@ interface FormValues {
     maximums?: string;
   };
 }
-
-/** The percentage helper's inputs, read, or why they cannot be read. */
-const readPattern = (pattern: FormValues['pattern']) => {
-  const minimums = parsePercentages(pattern?.minimums);
-  const maximums = parsePercentages(pattern?.maximums);
-  if (minimums === null || maximums === null) {
-    return {
-      error: translate(
-        'List the percentages as numbers, for example 10, 20, 30, 40.',
-      ),
-    };
-  }
-  return { pattern: { count: Number(pattern?.count), minimums, maximums } };
-};
 
 interface SetSpendProfileDialogProps {
   row: RemoteProject;
@@ -262,26 +250,13 @@ export const SetSpendProfileDialog: FC<SetSpendProfileDialogProps> = ({
           const from = all[index]?.from;
           return all.some((other) => other.ended && other.from < from);
         };
-        // Divided up to the award's last usable day, the day before its end.
+        // Divided over the usable days, up to the award's (exclusive) end.
         const window = {
           start: patternStart,
-          end: award.end ? dayBefore(award.end) : null,
+          end: award.end,
         };
         const read = readPattern(values.pattern);
         const patternProblem = read.error ?? patternError(read.pattern, window);
-        const patternCount = Number(values.pattern?.count);
-        const canShape =
-          Number.isInteger(patternCount) &&
-          patternCount >= 1 &&
-          patternCount <= 24;
-        const shape = (kind: 'equal' | 'rising') => {
-          const list = percentagePattern(patternCount, kind).join(', ');
-          form.change('pattern', {
-            ...values.pattern,
-            minimums: list,
-            maximums: list,
-          });
-        };
         const fill = () => {
           const filled = periodsFromPercentages(
             read.pattern,
@@ -310,7 +285,7 @@ export const SetSpendProfileDialog: FC<SetSpendProfileDialogProps> = ({
             <ModalDialog
               title={translate('Set spend profile')}
               subtitle={translate(
-                'Each period runs from its date until the next starts, the last until the award ends. As with end dates, the last day to spend in a period is the day before it ends. Leave an amount empty for no control.',
+                "Each period runs from its date to the day before the next starts; the last runs to the award's last day, the day before its end date. Leave an amount empty for no control.",
               )}
               footer={
                 <>
@@ -375,70 +350,27 @@ export const SetSpendProfileDialog: FC<SetSpendProfileDialogProps> = ({
                         )
                       : translate('The award has no end date to divide up to.')}
                   </p>
-                  <div className="row g-3">
-                    <div className="col-sm-4">
-                      <NumberGroup
-                        name="pattern.count"
-                        label={translate('Number of periods')}
-                        min={1}
-                        spaceless
-                      />
-                    </div>
-                    <div className="col-sm-4">
-                      <StringGroup
-                        name="pattern.minimums"
-                        label={translate('Minimums (%)')}
-                        placeholder="10, 20, 30, 40"
-                        spaceless
-                      />
-                    </div>
-                    <div className="col-sm-4">
-                      <StringGroup
-                        name="pattern.maximums"
-                        label={translate('Maximums (%)')}
-                        placeholder="10, 20, 30, 40"
-                        spaceless
-                      />
-                    </div>
-                  </div>
-                  <div className="d-flex flex-wrap align-items-center gap-2 mt-3">
-                    <BaseButton
-                      size="sm"
-                      variant="tertiary"
-                      label={translate('Equal')}
-                      onClick={() => shape('equal')}
-                      disabled={!canShape}
-                      disabledReason={translate(
-                        'Choose the number of periods first.',
-                      )}
-                    />
-                    <BaseButton
-                      size="sm"
-                      variant="tertiary"
-                      label={translate('Rising')}
-                      onClick={() => shape('rising')}
-                      disabled={!canShape}
-                      disabledReason={translate(
-                        'Choose the number of periods first.',
-                      )}
-                    />
-                    <div className="ms-auto d-flex gap-2">
-                      <BaseButton
-                        size="sm"
-                        variant="text-secondary"
-                        label={translate('Cancel')}
-                        onClick={() => setShowPattern(false)}
-                      />
-                      <BaseButton
-                        size="sm"
-                        variant="primary"
-                        label={translate('Fill periods')}
-                        onClick={fill}
-                        disabled={Boolean(patternProblem)}
-                        disabledReason={patternProblem}
-                      />
-                    </div>
-                  </div>
+                  <PercentagePatternFields
+                    name="pattern"
+                    actions={
+                      <>
+                        <BaseButton
+                          size="sm"
+                          variant="text-secondary"
+                          label={translate('Cancel')}
+                          onClick={() => setShowPattern(false)}
+                        />
+                        <BaseButton
+                          size="sm"
+                          variant="primary"
+                          label={translate('Fill periods')}
+                          onClick={fill}
+                          disabled={Boolean(patternProblem)}
+                          disabledReason={patternProblem}
+                        />
+                      </>
+                    }
+                  />
                 </div>
               ) : (
                 <BaseButton
@@ -548,10 +480,10 @@ export const SetSpendProfileDialog: FC<SetSpendProfileDialogProps> = ({
                                 <PeriodStatusBadge status={shown.status} />
                                 <span>
                                   {shown.ends
-                                    ? translate('Ends {date}', {
-                                        date: formatDate(shown.ends),
+                                    ? translate('Last day {date}', {
+                                        date: formatDate(dayBefore(shown.ends)),
                                       })
-                                    : translate('Ends with the award')}
+                                    : translate('Runs until the award ends')}
                                 </span>
                                 <span data-testid="running-totals">
                                   {translate(
